@@ -18,6 +18,8 @@ const Tenant = mongoose.model('Tenant', new Schema({
     voice: { type: String, default: 'Aoede' },
     company: String,
     prompt: String,
+    brief: String, // trained from the client's documents
+    trainedAt: Date,
   },
   autoDial: { type: Boolean, default: true },
   maxConcurrent: { type: Number, default: 5 },
@@ -92,4 +94,8 @@ const WalletTx = mongoose.model('WalletTx', new Schema({
   tenantId: { type: Schema.Types.ObjectId, index: true }, type: String, amount: Number, balanceAfter: Number, ref: String, note: String,
 }, T));
 
-module.exports = { Tenant, User, Call, Order, Tune, ApiKey, Recharge, WalletTx };
+const KnowledgeDoc = mongoose.model('KnowledgeDoc', new Schema({
+  tenantId: { type: Schema.Types.ObjectId, index: true }, name: String, text: String, chars: Number,
+}, T));
+
+module.exports = { Tenant, User, Call, Order, Tune, ApiKey, Recharge, WalletTx, KnowledgeDoc };

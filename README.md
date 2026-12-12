@@ -10,6 +10,9 @@ Cloud AI call center. No hardware: browser softphone + cloud telephony.
 - **Call recorder**: dual-channel recording, playback, AI transcript + summary + sentiment
 - **Unlimited users**: multi-tenant, admin / supervisor / agent roles, department routing
 
+## Train the agent from documents
+Client portal > **Train agent**: upload Word/PDF/text (products, prices, policies, FAQ, greeting, transfer rules). *Train* makes the AI write a brief from them; the client can edit it. Every call (real and Test agent) then uses that brief. Needs `GEMINI_API_KEY` and `GEMINI_TEXT_MODEL`; run `npm install` after updating (adds `mammoth` and `pdf-parse`). Old `.doc` files are not supported; save as `.docx`.
+
 ## Business flow (clients + platform admin)
 1. **Client signs up** with company, mobile, NID number, NID front/back and photo (stored in `DATA_DIR/kyc`, visible only to the platform admin).
 2. **Platform admin** (`ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env`) opens Clients, checks the documents, enters the number you bought and clicks *Verify and assign*. The package switches on.
@@ -21,6 +24,8 @@ Cloud AI call center. No hardware: browser softphone + cloud telephony.
 
 ## PBX / Asterisk mode (Bangladeshi number, no Twilio)
 Flow: customer calls your number on the PBX -> PBX rings extension 101 -> Asterisk (registered as 101) -> `src/asterisk.js` -> Gemini AI. Outbound: AI calls via the same extension, the PBX shows your number as caller ID.
+**Fastest:** copy the project + `.env` to a fresh Ubuntu VPS, create `asterisk/pbx.json`, then run `sudo bash asterisk/deploy.sh` (installs Node, Asterisk, the service and the firewall in one go).
+Step by step instead:
 1. Ubuntu VPS with a public IP. Copy the project there.
 2. `cp asterisk/pbx.example.json asterisk/pbx.json` and fill in the PBX host/port, extension number + password and an ARI password.
 3. `sudo bash asterisk/install.sh` installs Asterisk, loads the config and prints the registration status (must say *Registered*). Open UDP 5060 and 10000-20000.

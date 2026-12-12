@@ -7,7 +7,8 @@ const fs = require('fs');
 const { Readable } = require('stream');
 const twilio = require('twilio');
 const cfg = require('./config');
-const { Tenant, User, Call, Order, Tune, ApiKey, Recharge, WalletTx } = require('./models');
+const { Tenant, User, Call, Order, Tune, ApiKey, Recharge, WalletTx, KnowledgeDoc } = require('./models');
+const { extractText, train } = require('./knowledge');
 const { auth, sign, apiKey, sha, impOnly } = require('./auth');
 const { placeCall, normPhone } = require('./dialer');
 
@@ -48,11 +49,12 @@ r.post('/auth/login', h(async (req, res) => {
 }));
 
 // ---------- tenant settings (call flow, agent, departments, dialer) ----------
-const FIELDS = ['name', 'departments', 'ivr', 'agent', 'autoDial', 'maxConcurrent', 'maxAttempts', 'retryMinutes', 'hours', 'webhookUrl', 'webhookSecret', 'devices', 'callDrop'];
+const FIELDS = ['name', 'departments', 'ivr', 'autoDial', 'maxConcurrent', 'maxAttempts', 'retryMinutes', 'hours', 'webhookUrl', 'webhookSecret', 'devices', 'callDrop'];
 r.get('/tenant', auth(), h(async (req, res) => res.json(await Tenant.findById(req.user.tid).select('-kyc.nid -kyc.nidFront -kyc.nidBack -kyc.photo'))));
 r.put('/tenant', auth(ADMIN), h(async (req, res) => {
   const t = await Tenant.findById(req.user.tid);
   FIELDS.forEach((f) => { if (req.body[f] !== undefined) t[f] = req.body[f]; });
+  if (req.body.agent) t.agent = { ...t.agent.toObject(), ...req.body.agent }; // keep the trained brief when other agent settings are saved
   if (req.user.imp && req.body.numbers) t.numbers = req.body.numbers.map(normPhone).filter(Boolean); // numbers are assigned by the platform admin only
   await t.save(); res.json({ ok: true });
 }));
@@ -134,6 +136,38 @@ r.post('/orders/:id/call', auth(STAFF), h(async (req, res) => {
   await Order.updateOne({ _id: req.params.id, tenantId: req.user.tid }, { status: 'queued', nextAttemptAt: new Date(), attempts: 0 }); res.json({ ok: true });
 }));
 r.delete('/orders/:id', auth(STAFF), h(async (req, res) => { await Order.deleteOne({ _id: req.params.id, tenantId: req.user.tid }); res.json({ ok: true }); }));
+
+// ---------- agent training from documents ----------
+const memUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 5 },
+  fileFilter: (q, f, cb) => cb(null, ['.docx', '.pdf', '.txt', '.md'].includes(path.extname(f.originalname).toLowerCase())) });
+r.get('/knowledge', auth(), h(async (req, res) => {
+  const t = await Tenant.findById(req.user.tid), docs = await KnowledgeDoc.find({ tenantId: t._id }).select('name chars createdAt').sort('createdAt');
+  const last = docs.length ? docs[docs.length - 1].createdAt : null;
+  res.json({ docs, brief: t.agent.brief || '', trainedAt: t.agent.trainedAt, stale: !!docs.length && (!t.agent.trainedAt || last > t.agent.trainedAt) });
+}));
+r.post('/knowledge', auth(ADMIN), memUpload.array('files', 5), h(async (req, res) => {
+  if (!req.files?.length) throw fail(400, 'Choose .docx, .pdf, .txt or .md files');
+  for (const f of req.files) {
+    f.originalname = Buffer.from(f.originalname, 'latin1').toString('utf8'); // keep Bangla file names readable
+    const text = await extractText(f);
+    if (text.length < 20) throw fail(400, `Could not read any text in ${f.originalname}. Save it as .docx or a text PDF.`);
+    await KnowledgeDoc.create({ tenantId: req.user.tid, name: f.originalname, text: text.slice(0, 100000), chars: text.length });
+  }
+  res.json({ added: req.files.length });
+}));
+r.delete('/knowledge/:id', auth(ADMIN), h(async (req, res) => { await KnowledgeDoc.deleteOne({ _id: req.params.id, tenantId: req.user.tid }); res.json({ ok: true }); }));
+r.post('/knowledge/train', auth(ADMIN), h(async (req, res) => {
+  const t = await Tenant.findById(req.user.tid), docs = await KnowledgeDoc.find({ tenantId: t._id }).sort('createdAt');
+  if (!docs.length) throw fail(400, 'Upload at least one document first');
+  const brief = await train(t.agent.company || t.name, docs);
+  if (brief.length < 50) throw fail(502, 'The AI returned an empty brief. Try again.');
+  t.agent = { ...t.agent.toObject(), brief, trainedAt: new Date() }; await t.save();
+  res.json({ brief });
+}));
+r.put('/knowledge/brief', auth(ADMIN), h(async (req, res) => {
+  const t = await Tenant.findById(req.user.tid);
+  t.agent = { ...t.agent.toObject(), brief: String(req.body.brief || '').slice(0, 20000), trainedAt: new Date() }; await t.save(); res.json({ ok: true });
+}));
 
 // ---------- wallet / recharge ----------
 r.get('/wallet', auth(), h(async (req, res) => {

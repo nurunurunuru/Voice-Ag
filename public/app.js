@@ -34,8 +34,8 @@ $('#lf').addEventListener('submit', guard(async (e) => {
 function logout() { localStorage.clear(); token = null; boot(); }
 
 // ---------- shell ----------
-const ALL = { overview: 'Overview', orders: 'Orders & dialer', calls: 'Calls', test: 'Test agent', flow: 'Agent & devices', tunes: 'Caller tunes', team: 'Team', recharge: 'Recharge', connect: 'Integrations', phone: 'Softphone' };
-const CLIENT = ['overview', 'orders', 'calls', 'flow', 'recharge', 'connect', 'test', 'phone']; // clients get a small portal; the platform admin manages the rest
+const ALL = { overview: 'Overview', orders: 'Orders & dialer', calls: 'Calls', test: 'Test agent', flow: 'Agent & devices', train: 'Train agent', tunes: 'Caller tunes', team: 'Team', recharge: 'Recharge', connect: 'Integrations', phone: 'Softphone' };
+const CLIENT = ['overview', 'orders', 'calls', 'train', 'flow', 'recharge', 'connect', 'test', 'phone']; // clients get a small portal; the platform admin manages the rest
 const ADMIN_V = { overview: 'Overview', clients: 'Clients', recharges: 'Recharges' };
 const isImp = () => !!localStorage.getItem('vd_admin');
 const VIEWS = () => (me?.role === 'superadmin' ? ADMIN_V : isImp() ? ALL : Object.fromEntries(CLIENT.map((k) => [k, ALL[k]])));
@@ -261,6 +261,31 @@ POST /api/v1/calls             {"to":"01711000000"}  start an AI call
 GET  /api/v1/calls             latest calls</pre></div>`;
     $('#k_add').onclick = guard(async () => { const r = await api('/keys', { method: 'POST', body: { name: $('#k_name').value } }); $('#k_new').innerHTML = `<p>Copy it now, it will not be shown again:<br><code>${esc(r.key)}</code></p>`; });
     $('#view').querySelectorAll('[data-del]').forEach((b) => (b.onclick = guard(async () => { await api('/keys/' + b.dataset.del, { method: 'DELETE' }); views.connect(); })));
+  },
+
+  async train() {
+    const k = await api('/knowledge');
+    $('#view').innerHTML = head('Train your agent', 'Upload your business documents. The AI reads them, prepares a brief, and then talks to your customers according to it.') + `
+    <div class="panel"><h3 style="margin-top:0">1. Upload documents</h3>
+      <p class="muted">Put in: products and prices, delivery and return policy, business hours, common questions, how to greet, how to confirm an order, when to transfer to a human, and what not to say. Word (.docx), PDF, .txt or .md. Up to 5 files, 8 MB each.</p>
+      <input id="k_files" type="file" multiple accept=".docx,.pdf,.txt,.md"><div class="row" style="margin-top:10px"><button id="k_up">Upload</button></div>
+      <table style="margin-top:10px">${k.docs.map((d) => `<tr><td>${esc(d.name)}</td><td class="muted">${d.chars} characters</td><td><button class="sm ghost" data-del="${d._id}">Remove</button></td></tr>`).join('') || '<tr><td class="muted">No documents yet.</td></tr>'}</table></div>
+    <div class="panel"><h3 style="margin-top:0">2. Train</h3>${k.stale ? '<p class="err">New documents added. Train again so the agent learns them.</p>' : ''}
+      <div class="row"><button id="k_train" ${k.docs.length ? '' : 'disabled'}>${k.trainedAt ? 'Train again' : 'Train agent'}</button><span id="k_state" class="muted">${k.trainedAt ? 'Last trained ' + fmtTime(k.trainedAt) : 'Not trained yet'}</span></div></div>
+    <div class="panel"><h3 style="margin-top:0">3. Review what the agent learned</h3><p class="muted">Fix anything that is wrong. The agent follows this text on every call.</p>
+      <textarea id="k_brief" style="min-height:320px;font-family:inherit;font-size:14px">${esc(k.brief)}</textarea>
+      <div class="row" style="margin-top:10px"><button id="k_save">Save changes</button><button id="k_test" class="ghost">Test the agent</button></div></div>`;
+    $('#k_up').onclick = guard(async () => {
+      const f = new FormData(); [...$('#k_files').files].forEach((x) => f.append('files', x));
+      $('#k_up').textContent = 'Reading…'; try { await api('/knowledge', { method: 'POST', form: f }); toast('Uploaded'); } finally { views.train(); }
+    });
+    $('#view').querySelectorAll('[data-del]').forEach((b) => (b.onclick = guard(async () => { await api('/knowledge/' + b.dataset.del, { method: 'DELETE' }); views.train(); })));
+    $('#k_train').onclick = guard(async () => {
+      $('#k_train').disabled = true; $('#k_state').textContent = 'Reading your documents… this can take up to a minute.';
+      try { await api('/knowledge/train', { method: 'POST' }); toast('Agent trained. Please review the text below.'); } finally { views.train(); }
+    });
+    $('#k_save').onclick = guard(async () => { await api('/knowledge/brief', { method: 'PUT', body: { brief: $('#k_brief').value } }); toast('Saved'); });
+    $('#k_test').onclick = () => go('test');
   },
 
   async recharge() {
