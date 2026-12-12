@@ -9,17 +9,26 @@
 <div id="login" class="login hidden">
   <form id="lf" class="lbox">
     <h1>Voice Desk</h1>
-    <p class="muted">AI call center for your shop. Sign in or create a company.</p>
-    <input id="company" placeholder="Company name (new accounts only)">
+    <p class="muted" id="lsub">Sign in to your account.</p>
+    <div id="regf" class="grid1 hidden">
+      <input id="company" placeholder="Company / shop name">
+      <input id="name" placeholder="Your full name">
+      <input id="phone" placeholder="Your mobile number">
+      <input id="nid" placeholder="NID number">
+      <label>NID front<input id="nidFront" type="file" accept="image/*,.pdf"></label>
+      <label>NID back<input id="nidBack" type="file" accept="image/*,.pdf"></label>
+      <label>Your photo<input id="photo" type="file" accept="image/*"></label>
+      <p class="muted">Documents are used only to verify you. After approval you receive your number.</p>
+    </div>
     <input id="email" type="email" placeholder="Email" required>
     <input id="password" type="password" placeholder="Password" required>
-    <div class="row"><button type="submit" data-m="login">Sign in</button><button type="submit" data-m="register" class="ghost">Create company</button></div>
+    <div class="row"><button type="submit" data-m="login" id="b_login">Sign in</button><button type="button" id="b_show" class="ghost">Create account</button><button type="submit" data-m="register" id="b_reg" class="hidden">Submit application</button></div>
     <p id="lerr" class="err"></p>
   </form>
 </div>
 <div id="app" class="app hidden">
   <nav id="nav"></nav>
-  <main><div id="toast" class="toast hidden"></div><div id="view"></div></main>
+  <main><div id="banner"></div><div id="toast" class="toast hidden"></div><div id="view"></div></main>
 </div>
 <script src="app.js"></script>
 </body></html>

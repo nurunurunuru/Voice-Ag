@@ -9,6 +9,7 @@ const GeminiSession = require('./gemini');
 const { tools, buildPrompt } = require('./agent');
 const summarize = require('./summary');
 const { emit } = require('./webhooks');
+const { canServe, charge } = require('./billing');
 
 const VR = twilio.twiml.VoiceResponse;
 const router = express.Router();
@@ -40,11 +41,13 @@ async function voicemail(vr, call) {
 async function dialDepartment(vr, tenant, call, key) {
   const dep = tenant.departments.find((d) => d.key === key);
   const agents = await User.find({ tenantId: tenant._id, department: key, active: true });
-  if (!dep && !agents.length) return voicemail(vr, call);
+  const devices = (tenant.devices || []).filter((d) => d.phone);
+  if (!dep && !agents.length && !devices.length) return voicemail(vr, call);
   await playOrSay(vr, tenant, tenant.ivr.holdTuneId, 'Please hold while we connect you.');
-  const dial = vr.dial({ timeout: 25, answerOnBridge: true, callerId: call.direction === 'inbound' ? call.to : call.from, action: `${cfg.publicUrl}/twilio/dial-end?callId=${call._id}` });
+  const dial = vr.dial({ timeout: 25, answerOnBridge: true, callerId: call.direction === 'inbound' ? call.to : call.from, action: `${cfg.publicUrl}/twilio/dial-end?callId=${call._id}&dept=${encodeURIComponent(key)}` });
+  // same number on every device: browser softphones (desktop/laptop) + mobile numbers ring together, first to answer wins
   agents.forEach((a) => dial.client(`${tenant._id}_${a._id}`));
-  if (dep?.phone) dial.number(normPhone(dep.phone));
+  new Set([dep?.phone, ...devices.map((d) => d.phone)].filter(Boolean).map(normPhone)).forEach((n) => dial.number(n));
   await Call.updateOne({ _id: call._id }, { transferredTo: key, handledBy: 'human' });
 }
 
@@ -54,6 +57,7 @@ router.post('/voice', h(async (req, res) => {
   const tenant = (await Tenant.findOne({ numbers: To })) || (await Tenant.findOne());
   const vr = new VR();
   if (!tenant) { vr.say('This number is not configured.'); vr.hangup(); return xml(res, vr); }
+  if (!canServe(tenant)) { vr.say('This service is currently unavailable. Please try again later.'); vr.hangup(); return xml(res, vr); }
   const phone = normPhone(From);
   const order = await Order.findOne({ tenantId: tenant._id, phone }).sort({ createdAt: -1 });
   const call = await Call.create({ tenantId: tenant._id, sid: CallSid, direction: 'inbound', from: phone, to: To, status: 'in-progress', orderId: order?._id, handledBy: tenant.ivr.mode === 'menu' ? 'ivr' : 'ai' });
@@ -87,8 +91,21 @@ router.post('/ivr', h(async (req, res) => {
 router.post('/dial-end', h(async (req, res) => {
   const call = await Call.findById(req.query.callId);
   const tenant = await Tenant.findById(call.tenantId);
+  const { DialCallStatus, DialCallDuration } = req.body, dur = Number(DialCallDuration || 0), cd = tenant.callDrop || {};
   const vr = new VR();
-  if (['completed'].includes(req.body.DialCallStatus)) vr.hangup(); else await voicemail(vr, call);
+  const droppedEarly = DialCallStatus === 'completed' && dur < (cd.thresholdSec ?? 20); // answered but ended very quickly = likely a mobile drop
+  const notConnected = ['no-answer', 'busy', 'failed', 'canceled'].includes(DialCallStatus);
+  if (DialCallStatus === 'completed' && !droppedEarly) vr.hangup();
+  else if ((droppedEarly || notConnected) && (call.dropCount || 0) < (cd.retries ?? 1)) {
+    // caller is still on the line: ring every device again
+    await Call.updateOne({ _id: call._id }, { $inc: { dropCount: 1 } });
+    vr.say({ voice: cfg.tts.voice, language: cfg.tts.lang }, 'Reconnecting you, please hold.');
+    await dialDepartment(vr, tenant, call, req.query.dept);
+  } else if (cd.fallback !== 'voicemail' && tenant.agent.enabled) {
+    await Call.updateOne({ _id: call._id }, { handledBy: 'ai' });
+    vr.say({ voice: cfg.tts.voice, language: cfg.tts.lang }, 'Sorry, our team is busy. Our assistant will help you.');
+    connectAI(vr, call, call.orderId);
+  } else await voicemail(vr, call);
   xml(res, vr);
 }));
 
@@ -124,6 +141,7 @@ router.post('/status', h(async (req, res) => {
       const order = await Order.findById(call.orderId);
       if (order && call.direction === 'outbound') await retryOrSettle(tenant, order, CallStatus);
     }
+    if (CallStatus === 'completed') charge(call._id).catch((e) => console.error('charge', e.message));
     emit(tenant, 'call.completed', { callId: call._id, direction: call.direction, status: CallStatus, duration: call.duration, outcome: call.outcome, transferredTo: call.transferredTo });
   }
   res.sendStatus(200);

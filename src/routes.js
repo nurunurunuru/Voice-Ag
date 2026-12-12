@@ -7,8 +7,8 @@ const fs = require('fs');
 const { Readable } = require('stream');
 const twilio = require('twilio');
 const cfg = require('./config');
-const { Tenant, User, Call, Order, Tune, ApiKey } = require('./models');
-const { auth, sign, apiKey, sha } = require('./auth');
+const { Tenant, User, Call, Order, Tune, ApiKey, Recharge, WalletTx } = require('./models');
+const { auth, sign, apiKey, sha, impOnly } = require('./auth');
 const { placeCall, normPhone } = require('./dialer');
 
 const r = express.Router();
@@ -17,12 +17,24 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const ADMIN = ['admin'], STAFF = ['admin', 'supervisor'];
 
 // ---------- auth ----------
-r.post('/auth/register', h(async (req, res) => {
-  const { company, name, email, password } = req.body;
-  if (!company || !email || !password || password.length < 6) throw fail(400, 'Company, email and a password of 6+ characters are required');
-  if (await User.findOne({ email })) throw fail(409, 'That email is already registered');
+const kycDir = path.join(cfg.dataDir, 'kyc'); fs.mkdirSync(kycDir, { recursive: true });
+const kycUpload = multer({
+  storage: multer.diskStorage({ destination: kycDir, filename: (q, f, cb) => cb(null, Date.now() + '-' + crypto.randomBytes(6).toString('hex') + path.extname(f.originalname).toLowerCase()) }),
+  limits: { fileSize: 6 * 1024 * 1024 },
+  fileFilter: (q, f, cb) => cb(null, ['.jpg', '.jpeg', '.png', '.pdf'].includes(path.extname(f.originalname).toLowerCase())),
+}).fields([{ name: 'nidFront', maxCount: 1 }, { name: 'nidBack', maxCount: 1 }, { name: 'photo', maxCount: 1 }]);
+
+r.post('/auth/register', kycUpload, h(async (req, res) => {
+  const { company, name, email, password, phone, nid } = req.body, f = req.files || {};
+  try {
+    if (!company || !email || !password || password.length < 6) throw fail(400, 'Company, email and a password of 6+ characters are required');
+    if (!nid || !phone) throw fail(400, 'NID number and phone number are required');
+    if (!f.nidFront || !f.nidBack || !f.photo) throw fail(400, 'Upload NID front, NID back and your photo (jpg, png or pdf, max 6 MB each)');
+    if (await User.findOne({ email: String(email).toLowerCase() })) throw fail(409, 'That email is already registered');
+  } catch (e) { Object.values(f).flat().forEach((x) => fs.unlink(x.path, () => {})); throw e; }
   const tenant = await Tenant.create({
-    name: company, agent: { company },
+    name: company, agent: { company }, status: 'pending',
+    kyc: { contactName: name, phone, nid, nidFront: f.nidFront[0].filename, nidBack: f.nidBack[0].filename, photo: f.photo[0].filename, submittedAt: new Date() },
     departments: [{ key: 'sales', name: 'Sales' }, { key: 'support', name: 'Support' }],
     ivr: { options: [{ digit: '1', label: 'Sales', action: 'department', department: 'sales' }, { digit: '2', label: 'Support', action: 'department', department: 'support' }, { digit: '9', label: 'AI assistant', action: 'ai' }] },
   });
@@ -36,31 +48,31 @@ r.post('/auth/login', h(async (req, res) => {
 }));
 
 // ---------- tenant settings (call flow, agent, departments, dialer) ----------
-const FIELDS = ['name', 'numbers', 'departments', 'ivr', 'agent', 'autoDial', 'maxConcurrent', 'maxAttempts', 'retryMinutes', 'hours', 'webhookUrl', 'webhookSecret'];
-r.get('/tenant', auth(), h(async (req, res) => res.json(await Tenant.findById(req.user.tid))));
+const FIELDS = ['name', 'departments', 'ivr', 'agent', 'autoDial', 'maxConcurrent', 'maxAttempts', 'retryMinutes', 'hours', 'webhookUrl', 'webhookSecret', 'devices', 'callDrop'];
+r.get('/tenant', auth(), h(async (req, res) => res.json(await Tenant.findById(req.user.tid).select('-kyc.nid -kyc.nidFront -kyc.nidBack -kyc.photo'))));
 r.put('/tenant', auth(ADMIN), h(async (req, res) => {
   const t = await Tenant.findById(req.user.tid);
   FIELDS.forEach((f) => { if (req.body[f] !== undefined) t[f] = req.body[f]; });
-  t.numbers = (t.numbers || []).map(normPhone).filter(Boolean);
-  await t.save(); res.json(t);
+  if (req.user.imp && req.body.numbers) t.numbers = req.body.numbers.map(normPhone).filter(Boolean); // numbers are assigned by the platform admin only
+  await t.save(); res.json({ ok: true });
 }));
 
 // ---------- users (unlimited) ----------
 r.get('/users', auth(STAFF), h(async (req, res) => res.json(await User.find({ tenantId: req.user.tid }).select('-passwordHash').sort('-createdAt'))));
-r.post('/users', auth(ADMIN), h(async (req, res) => {
+r.post('/users', auth(ADMIN), impOnly, h(async (req, res) => {
   const { name, email, password, role, department } = req.body;
   if (!email || !password) throw fail(400, 'Email and password are required');
   if (await User.findOne({ email })) throw fail(409, 'That email is already registered');
   const u = await User.create({ tenantId: req.user.tid, name, email, role: role || 'agent', department, passwordHash: await bcrypt.hash(password, 10) });
   res.json({ _id: u._id });
 }));
-r.put('/users/:id', auth(ADMIN), h(async (req, res) => {
+r.put('/users/:id', auth(ADMIN), impOnly, h(async (req, res) => {
   const u = await User.findOne({ _id: req.params.id, tenantId: req.user.tid });
   ['name', 'role', 'department', 'active'].forEach((f) => { if (req.body[f] !== undefined) u[f] = req.body[f]; });
   if (req.body.password) u.passwordHash = await bcrypt.hash(req.body.password, 10);
   await u.save(); res.json({ ok: true });
 }));
-r.delete('/users/:id', auth(ADMIN), h(async (req, res) => { await User.deleteOne({ _id: req.params.id, tenantId: req.user.tid }); res.json({ ok: true }); }));
+r.delete('/users/:id', auth(ADMIN), impOnly, h(async (req, res) => { await User.deleteOne({ _id: req.params.id, tenantId: req.user.tid }); res.json({ ok: true }); }));
 
 // ---------- caller tunes ----------
 const tunesDir = path.join(cfg.dataDir, 'tunes'); fs.mkdirSync(tunesDir, { recursive: true });
@@ -70,11 +82,11 @@ const upload = multer({
   fileFilter: (q, f, cb) => cb(null, ['.mp3', '.wav'].includes(path.extname(f.originalname).toLowerCase())),
 });
 r.get('/tunes', auth(), h(async (req, res) => res.json((await Tune.find({ tenantId: req.user.tid }).sort('-createdAt')).map((t) => ({ ...t.toObject(), url: '/media/tunes/' + t.file })))));
-r.post('/tunes', auth(ADMIN), upload.single('file'), h(async (req, res) => {
+r.post('/tunes', auth(ADMIN), impOnly, upload.single('file'), h(async (req, res) => {
   if (!req.file) throw fail(400, 'Upload an .mp3 or .wav file');
   res.json(await Tune.create({ tenantId: req.user.tid, name: req.body.name || req.file.originalname, kind: req.body.kind || 'greeting', file: req.file.filename }));
 }));
-r.delete('/tunes/:id', auth(ADMIN), h(async (req, res) => {
+r.delete('/tunes/:id', auth(ADMIN), impOnly, h(async (req, res) => {
   const t = await Tune.findOneAndDelete({ _id: req.params.id, tenantId: req.user.tid });
   if (t) fs.unlink(path.join(tunesDir, t.file), () => {});
   res.json({ ok: true });
@@ -88,6 +100,7 @@ r.get('/calls', auth(), h(async (req, res) => {
 r.get('/calls/:id', auth(), h(async (req, res) => res.json(await Call.findOne({ _id: req.params.id, tenantId: req.user.tid }))));
 r.get('/calls/:id/recording', auth(), h(async (req, res) => {
   const c = await Call.findOne({ _id: req.params.id, tenantId: req.user.tid });
+  if (c?.recordingFile) return res.sendFile(path.resolve(cfg.asterisk.recDir, c.recordingFile), (e) => e && !res.headersSent && res.status(404).json({ error: 'Recording file not found' }));
   if (!c?.recordingUrl) throw fail(404, 'No recording yet');
   const up = await fetch(c.recordingUrl + '.mp3', { headers: { Authorization: 'Basic ' + Buffer.from(`${cfg.twilio.sid}:${cfg.twilio.token}`).toString('base64') } });
   if (!up.ok) throw fail(502, 'Recording not available');
@@ -121,6 +134,19 @@ r.post('/orders/:id/call', auth(STAFF), h(async (req, res) => {
   await Order.updateOne({ _id: req.params.id, tenantId: req.user.tid }, { status: 'queued', nextAttemptAt: new Date(), attempts: 0 }); res.json({ ok: true });
 }));
 r.delete('/orders/:id', auth(STAFF), h(async (req, res) => { await Order.deleteOne({ _id: req.params.id, tenantId: req.user.tid }); res.json({ ok: true }); }));
+
+// ---------- wallet / recharge ----------
+r.get('/wallet', auth(), h(async (req, res) => {
+  const t = await Tenant.findById(req.user.tid);
+  res.json({ balance: t.balance, ratePerMin: t.package.ratePerMin, packageActive: t.package.active, status: t.status, payInfo: cfg.payInfo,
+    recharges: await Recharge.find({ tenantId: t._id }).sort('-createdAt').limit(30), txs: await WalletTx.find({ tenantId: t._id }).sort('-createdAt').limit(30) });
+}));
+r.post('/recharge', auth(ADMIN), h(async (req, res) => { // client pays by bKash/Nagad, then submits the transaction id; platform admin approves
+  const amount = Number(req.body.amount);
+  if (!(amount >= 10) || !req.body.txnId) throw fail(400, 'Enter the amount (min 10 BDT) and the transaction ID');
+  if (await Recharge.findOne({ txnId: req.body.txnId })) throw fail(409, 'This transaction ID was already submitted');
+  res.json(await Recharge.create({ tenantId: req.user.tid, amount, method: req.body.method || 'bkash', txnId: req.body.txnId }));
+}));
 
 // ---------- API keys ----------
 r.get('/keys', auth(ADMIN), h(async (req, res) => res.json(await ApiKey.find({ tenantId: req.user.tid }).select('-hash').sort('-createdAt'))));

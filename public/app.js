@@ -17,36 +17,63 @@ const fmtTime = (d) => new Date(d).toLocaleString('en-GB', { timeZone: 'Asia/Dha
 const pill = (s) => `<span class="pill ${esc(s)}">${['calling', 'in-progress'].includes(s) ? '<span class="live"><s></s><s></s><s></s></span>' : ''}${esc(String(s).replace('_', ' '))}</span>`;
 
 // ---------- login ----------
+$('#b_show').onclick = () => { ['#regf', '#b_reg'].forEach((x) => $(x).classList.remove('hidden')); ['#b_show', '#b_login'].forEach((x) => $(x).classList.add('hidden')); $('#lsub').textContent = 'Create your account. We verify your NID, then assign your number.'; };
 $('#lf').addEventListener('submit', guard(async (e) => {
   e.preventDefault();
-  const mode = e.submitter.dataset.m;
-  const r = await fetch('/api/auth/' + mode, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company: $('#company').value, email: $('#email').value, password: $('#password').value }) });
+  const mode = e.submitter.dataset.m; let opt;
+  if (mode === 'register') {
+    const f = new FormData();
+    ['company', 'name', 'phone', 'nid', 'email', 'password'].forEach((k) => f.append(k, $('#' + k).value));
+    ['nidFront', 'nidBack', 'photo'].forEach((k) => { if ($('#' + k).files[0]) f.append(k, $('#' + k).files[0]); });
+    opt = { method: 'POST', body: f };
+  } else opt = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: $('#email').value, password: $('#password').value }) };
+  const r = await fetch('/api/auth/' + mode, opt);
   const j = await r.json(); if (!r.ok) { $('#lerr').textContent = j.error; return; }
   token = j.token; me = j.user; localStorage.setItem('vd_token', token); localStorage.setItem('vd_user', JSON.stringify(me)); boot();
 }));
 function logout() { localStorage.clear(); token = null; boot(); }
 
 // ---------- shell ----------
-const VIEWS = { overview: 'Overview', calls: 'Calls', orders: 'Orders & dialer', test: 'Test agent', flow: 'Call flow', tunes: 'Caller tunes', team: 'Team', connect: 'Integrations', phone: 'Softphone' };
+const ALL = { overview: 'Overview', orders: 'Orders & dialer', calls: 'Calls', test: 'Test agent', flow: 'Agent & devices', tunes: 'Caller tunes', team: 'Team', recharge: 'Recharge', connect: 'Integrations', phone: 'Softphone' };
+const CLIENT = ['overview', 'orders', 'calls', 'flow', 'recharge', 'connect', 'test', 'phone']; // clients get a small portal; the platform admin manages the rest
+const ADMIN_V = { overview: 'Overview', clients: 'Clients', recharges: 'Recharges' };
+const isImp = () => !!localStorage.getItem('vd_admin');
+const VIEWS = () => (me?.role === 'superadmin' ? ADMIN_V : isImp() ? ALL : Object.fromEntries(CLIENT.map((k) => [k, ALL[k]])));
 function nav(active) {
-  $('#nav').innerHTML = '<b>Voice Desk</b>' + Object.entries(VIEWS).map(([k, v]) => `<a data-v="${k}" class="${k === active ? 'on' : ''}" tabindex="0">${v}</a>`).join('') + `<span class="sp"></span><a id="out">Sign out (${esc(me?.name)})</a>`;
+  $('#nav').innerHTML = '<b>Voice Desk</b>' + Object.entries(VIEWS()).map(([k, v]) => `<a data-v="${k}" class="${k === active ? 'on' : ''}" tabindex="0">${v}</a>`).join('') + `<span class="sp"></span>${isImp() ? '<a id="back">← Back to admin</a>' : ''}<a id="out">Sign out (${esc(me?.name)})</a>`;
   $('#nav').querySelectorAll('a[data-v]').forEach((a) => (a.onclick = () => go(a.dataset.v)));
-  $('#out').onclick = logout;
+  $('#out').onclick = logout; if ($('#back')) $('#back').onclick = backToAdmin;
 }
 async function boot() {
   $('#login').classList.toggle('hidden', !!token); $('#app').classList.toggle('hidden', !token);
-  if (token) { tenant = await api('/tenant'); go(location.hash.slice(1) in VIEWS ? location.hash.slice(1) : 'overview'); }
+  if (!token) return;
+  tenant = me.role === 'superadmin' ? null : await api('/tenant');
+  banner(); const hv = location.hash.slice(1); go(hv in VIEWS() ? hv : 'overview');
+}
+function banner() {
+  const b = $('#banner'); if (!tenant) { b.innerHTML = ''; return; }
+  let m = '', cls = '';
+  if (isImp()) { m = 'Viewing ' + tenant.name + ' as platform admin'; cls = 'imp'; }
+  else if (tenant.status === 'pending') m = 'Your NID is being verified. You will get your number after approval.';
+  else if (tenant.status === 'rejected') m = 'Verification was not approved: ' + (tenant.kyc?.rejectReason || '') + '. Please contact support.';
+  else if (!tenant.package?.active) m = 'Your package is switched off. Please contact support.';
+  else if (tenant.balance <= 0) m = 'Your balance is empty. Recharge to keep your number working.';
+  b.innerHTML = m ? `<div class="banner ${cls}">${esc(m)}</div>` : '';
 }
 function go(v) { clearInterval(timer); location.hash = v; nav(v); guard(views[v])(); }
 const head = (t, s) => `<h2>${t}</h2><p class="sub">${s}</p>`;
 
 const views = {
   async overview() {
+    if (me.role === 'superadmin') return views.adminHome();
     const draw = async () => {
-      const [s, calls] = await Promise.all([api('/stats'), api('/calls?limit=8')]);
+      const [s, calls, tn] = await Promise.all([api('/stats'), api('/calls?limit=8'), api('/tenant')]); tenant = tn; banner();
       const max = Math.max(1, ...s.byDay.map((d) => d.calls)), o = s.orders, t = s.totals;
       $('#view').innerHTML = head('Overview', 'Last 7 days, Dhaka time.') + `
       <div class="stats">
+        <div class="stat"><b>৳${Math.round(tenant.balance)}</b><span>Balance</span></div>
+        <div class="stat"><b style="font-size:20px">${esc((tenant.numbers || [])[0] || 'Not assigned yet')}</b><span>Your number</span></div>
+        <div class="stat"><b>${tenant.package.active ? 'On' : 'Off'}</b><span>${esc(tenant.package.name)} package</span></div>
         <div class="stat"><b>${t.total}</b><span>Total calls</span></div>
         <div class="stat"><b>${t.total ? Math.round((t.ai / t.total) * 100) : 0}%</b><span>Handled by AI</span></div>
         <div class="stat"><b>${t.transferred}</b><span>Transferred to humans</span></div>
@@ -144,7 +171,7 @@ const views = {
     const tuneOpts = (sel) => '<option value="">Use text-to-speech</option>' + tunes.map((x) => `<option value="${x._id}" ${x._id === sel ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     $('#view').innerHTML = head('Call flow', 'How calls are answered, which departments exist, and how the AI agent behaves.') + `
     <div class="panel"><h3 style="margin-top:0">Numbers & answering</h3><div class="grid">
-      <label>Your phone numbers (comma separated, first one is used for outgoing calls)<input id="f_nums" value="${esc((t.numbers || []).join(', '))}"></label>
+      <label>Your number${isImp() ? ' (comma separated)' : ' (assigned by us)'}<input id="f_nums" value="${esc((t.numbers || []).join(', '))}" ${isImp() ? '' : 'disabled'}></label>
       <label>When a customer calls<select id="f_mode"><option value="ai" ${t.ivr.mode === 'ai' ? 'selected' : ''}>AI agent answers directly</option><option value="menu" ${t.ivr.mode === 'menu' ? 'selected' : ''}>Press-a-key menu (IVR)</option></select></label>
       <label>Greeting caller tune<select id="f_greet">${tuneOpts(t.ivr.greetingTuneId)}</select></label>
       <label>Hold tune (before transfer)<select id="f_hold">${tuneOpts(t.ivr.holdTuneId)}</select></label></div>
@@ -166,15 +193,24 @@ const views = {
       <label>Calling hours until<input id="d_to" type="number" value="${t.hours.end}"></label>
       <label>Webhook URL (order.confirmed, call.completed ...)<input id="w_url" value="${esc(t.webhookUrl)}"></label>
       <label>Webhook secret (signs x-signature)<input id="w_sec" value="${esc(t.webhookSecret)}"></label></div></div>
-    <button id="f_save">Save call flow</button>`;
+    <div class="panel"><h3 style="margin-top:0">Devices & call drops</h3>
+      <p class="muted">Your number rings on every device at once: desktop and laptop through the browser Softphone (sign in with the same agent login), and mobile numbers listed here. One per line: <code>label | mobile number</code>.</p>
+      <textarea id="f_dev">${esc((t.devices || []).map((d) => [d.label, d.phone].join(' | ')).join('\n'))}</textarea>
+      <div class="grid" style="margin-top:12px">
+        <label>Treat a call as dropped if it ends within (seconds)<input id="c_thr" type="number" value="${t.callDrop.thresholdSec}"></label>
+        <label>Ring all devices again (times)<input id="c_ret" type="number" value="${t.callDrop.retries}"></label>
+        <label>If still not connected<select id="c_fb"><option value="ai" ${t.callDrop.fallback !== 'voicemail' ? 'selected' : ''}>AI assistant takes over</option><option value="voicemail" ${t.callDrop.fallback === 'voicemail' ? 'selected' : ''}>Voicemail</option></select></label></div></div>
+    <button id="f_save">Save</button>`;
     const lines = (id) => $(id).value.split('\n').map((l) => l.split('|').map((x) => x.trim())).filter((p) => p[0]);
     $('#f_save').onclick = guard(async () => {
       await api('/tenant', { method: 'PUT', body: {
-        numbers: $('#f_nums').value.split(',').map((s) => s.trim()).filter(Boolean),
+        ...(isImp() ? { numbers: $('#f_nums').value.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
         ivr: { mode: $('#f_mode').value, greetingText: $('#f_text').value, greetingTuneId: $('#f_greet').value || undefined, holdTuneId: $('#f_hold').value || undefined, options: lines('#f_opts').map(([digit, label, action, department]) => ({ digit, label, action, department })) },
         departments: lines('#f_deps').map(([key, name, phone]) => ({ key, name, phone })),
         agent: { enabled: true, company: $('#a_co').value, voice: $('#a_voice').value, prompt: $('#a_prompt').value },
         autoDial: $('#d_on').value === '1', maxConcurrent: +$('#d_conc').value, maxAttempts: +$('#d_att').value, retryMinutes: +$('#d_retry').value, hours: { start: +$('#d_from').value, end: +$('#d_to').value },
+        devices: lines('#f_dev').map(([label, phone]) => ({ label, type: 'mobile', phone })).filter((d) => d.phone),
+        callDrop: { thresholdSec: +$('#c_thr').value, retries: +$('#c_ret').value, fallback: $('#c_fb').value },
         webhookUrl: $('#w_url').value, webhookSecret: $('#w_sec').value } });
       toast('Saved');
     });
@@ -227,6 +263,45 @@ GET  /api/v1/calls             latest calls</pre></div>`;
     $('#view').querySelectorAll('[data-del]').forEach((b) => (b.onclick = guard(async () => { await api('/keys/' + b.dataset.del, { method: 'DELETE' }); views.connect(); })));
   },
 
+  async recharge() {
+    const w = await api('/wallet');
+    $('#view').innerHTML = head('Recharge', 'Add balance to your number. Calls are charged per started minute.') + `
+    <div class="stats"><div class="stat"><b>৳${Math.round(w.balance)}</b><span>Balance</span></div><div class="stat"><b>৳${w.ratePerMin}</b><span>Per minute</span></div></div>
+    <div class="panel"><h3 style="margin-top:0">Add balance</h3><p class="muted">${esc(w.payInfo || 'Ask support for the payment number.')} Then enter the transaction ID here. We add the balance after checking.</p>
+      <div class="grid"><label>Amount (BDT)<input id="r_amt" type="number" min="10"></label><label>Method<select id="r_m"><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option><option value="bank">Bank</option></select></label><label>Transaction ID<input id="r_tx"></label></div>
+      <div class="row" style="margin-top:12px"><button id="r_go">Submit recharge</button></div></div>
+    <div class="panel tbl"><h3 style="margin-top:0">Your requests</h3><table>${w.recharges.map((x) => `<tr><td>${fmtTime(x.createdAt)}</td><td>৳${x.amount}</td><td>${esc(x.method)} ${esc(x.txnId)}</td><td><span class="pill ${x.status}">${x.status}</span></td></tr>`).join('') || '<tr><td class="muted">None yet.</td></tr>'}</table></div>
+    <div class="panel tbl"><h3 style="margin-top:0">Balance history</h3><table>${w.txs.map((x) => `<tr><td>${fmtTime(x.createdAt)}</td><td>${esc(x.type)}</td><td>${x.amount > 0 ? '+' : ''}${x.amount}</td><td>৳${Math.round(x.balanceAfter)}</td><td>${esc(x.note)}</td></tr>`).join('') || '<tr><td class="muted">No activity yet.</td></tr>'}</table></div>`;
+    $('#r_go').onclick = guard(async () => { await api('/recharge', { method: 'POST', body: { amount: $('#r_amt').value, method: $('#r_m').value, txnId: $('#r_tx').value.trim() } }); toast('Submitted'); views.recharge(); });
+  },
+
+  async adminHome() {
+    const s = await api('/admin/stats');
+    $('#view').innerHTML = head('Platform overview', 'All clients, NID verification and recharges.') + `
+    <div class="stats"><div class="stat"><b>${s.clients.pending || 0}</b><span>Waiting for NID check</span></div><div class="stat"><b>${s.active}</b><span>Active clients</span></div><div class="stat"><b>${s.pendingRecharges}</b><span>Recharges to approve</span></div><div class="stat"><b>${s.calls24}</b><span>Calls in the last 24h</span></div></div>
+    <div class="row"><button id="g_c">Open clients</button><button id="g_r" class="ghost">Open recharges</button></div>`;
+    $('#g_c').onclick = () => go('clients'); $('#g_r').onclick = () => go('recharges');
+  },
+
+  async clients() {
+    const list = await api('/admin/clients');
+    $('#view').innerHTML = head('Clients', 'Open a client to check the NID, assign the number and switch the package on or off.') + `
+    <div class="panel tbl"><table><tr><th>Client</th><th>Status</th><th>Number</th><th>Package</th><th>Balance</th><th>Calls</th><th></th></tr>
+    ${list.map((c) => `<tr><td>${esc(c.name)}<br><span class="muted">${esc(c.email)} · ${esc(c.kyc?.phone)}</span></td><td><span class="pill ${c.status}">${c.status}</span></td><td>${esc((c.numbers || [])[0] || '-')}</td>
+      <td><span class="pill ${c.package.active ? 'on' : 'off'}">${c.package.active ? 'on' : 'off'}</span></td><td>৳${Math.round(c.balance)}</td><td>${c.calls}</td><td><button class="sm" data-open="${c._id}">Open</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No clients yet.</td></tr>'}</table></div><div id="cd"></div>`;
+    $('#view').querySelectorAll('[data-open]').forEach((b) => (b.onclick = guard(() => clientDetail(b.dataset.open))));
+  },
+
+  async recharges() {
+    const list = await api('/admin/recharges');
+    $('#view').innerHTML = head('Recharges', 'Check the transaction ID in your bKash/Nagad account, then approve.') + `
+    <div class="panel tbl"><table><tr><th>When</th><th>Client</th><th>Amount</th><th>Method / Txn ID</th><th>Status</th><th></th></tr>
+    ${list.map((x) => `<tr><td>${fmtTime(x.createdAt)}</td><td>${esc(x.client)}</td><td>৳${x.amount}</td><td>${esc(x.method)} <code>${esc(x.txnId)}</code></td><td><span class="pill ${x.status}">${x.status}</span></td>
+      <td class="row">${x.status === 'pending' ? `<button class="sm" data-ok="${x._id}">Approve</button><button class="sm ghost" data-no="${x._id}">Reject</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>'}</table></div>`;
+    $('#view').querySelectorAll('[data-ok]').forEach((b) => (b.onclick = guard(async () => { await api(`/admin/recharges/${b.dataset.ok}/approve`, { method: 'POST' }); toast('Balance added'); views.recharges(); })));
+    $('#view').querySelectorAll('[data-no]').forEach((b) => (b.onclick = guard(async () => { await api(`/admin/recharges/${b.dataset.no}/reject`, { method: 'POST', body: {} }); views.recharges(); })));
+  },
+
   async phone() {
     $('#view').innerHTML = head('Softphone', 'Take and make calls in your browser. No desk phone or headset hardware beyond a microphone.') + `
     <div class="panel"><p id="ph_state" class="muted">Connecting…</p><div class="row"><input id="ph_num" placeholder="01XXXXXXXXX" style="max-width:240px"><button id="ph_dial">Call</button><button id="ph_hang" class="danger">Hang up</button></div></div>`;
@@ -242,6 +317,41 @@ GET  /api/v1/calls             latest calls</pre></div>`;
     $('#ph_hang').onclick = () => dev.disconnectAll();
   },
 };
+
+async function clientDetail(id) {
+  const d = await api('/admin/clients/' + id), t = d.tenant, k = t.kyc || {};
+  const img = (f, label) => `<div><b>${label}</b><br><a href="/api/admin/kyc/${id}/${f}?t=${token}" target="_blank"><img src="/api/admin/kyc/${id}/${f}?t=${token}" alt="${label}" style="max-width:100%;max-height:220px;border:1px solid var(--line);border-radius:6px"></a></div>`;
+  $('#cd').innerHTML = `<div class="panel"><h3 style="margin-top:0">${esc(t.name)} <span class="pill ${t.status}">${t.status}</span></h3>
+    <p>${esc(k.contactName)} · ${esc(d.email)} · ${esc(k.phone)} · NID <code>${esc(k.nid)}</code></p>
+    <div class="kyc">${img('nidFront', 'NID front')}${img('nidBack', 'NID back')}${img('photo', 'Photo')}</div>
+    ${t.status !== 'verified' ? `<h3>Verify and assign number</h3><div class="grid"><label>Number to assign<input id="v_num" placeholder="09644XXXXXX" value="${esc((t.numbers || [])[0] || '')}"></label><label>Rate per minute (BDT)<input id="v_rate" type="number" value="${t.package.ratePerMin}"></label><label>PBX extension (e.g. 101)<input id="v_ext" value="${esc(t.sip?.extension || '')}"></label><label>Reject reason<input id="v_why" placeholder="only if rejecting"></label></div>
+      <div class="row" style="margin-top:10px"><button id="v_ok">Verify and assign</button><button id="v_no" class="danger">Reject</button></div>` : `<p>Assigned number: <b>${esc((t.numbers || [])[0])}</b></p>`}
+    <h3>Package</h3><div class="grid"><label>Package<select id="p_on"><option value="1" ${t.package.active ? 'selected' : ''}>On</option><option value="0" ${!t.package.active ? 'selected' : ''}>Off</option></select></label><label>Name<input id="p_name" value="${esc(t.package.name)}"></label><label>Rate per minute<input id="p_rate" type="number" value="${t.package.ratePerMin}"></label><label>PBX extension<input id="p_ext" value="${esc(t.sip?.extension || '')}"></label></div>
+    <div class="row" style="margin-top:10px"><button id="p_save">Save package</button></div>
+    <h3>Wallet: ৳${Math.round(t.balance)}</h3><div class="grid"><label>Add or deduct (BDT, negative to deduct)<input id="w_amt" type="number"></label><label>Note<input id="w_note"></label></div>
+    <div class="row" style="margin-top:10px"><button id="w_save" class="ghost">Adjust balance</button><button id="open_as">Open as client (full settings)</button></div></div>`;
+  const post = (p, body) => api(`/admin/clients/${id}/${p}`, { method: 'POST', body });
+  const done = (m) => { toast(m); views.clients(); setTimeout(() => clientDetail(id), 300); };
+  if ($('#v_ok')) {
+    $('#v_ok').onclick = guard(async () => { await post('verify', { number: $('#v_num').value, ratePerMin: $('#v_rate').value, extension: $('#v_ext').value }); done('Verified. Number assigned.'); });
+    $('#v_no').onclick = guard(async () => { await post('reject', { reason: $('#v_why').value }); done('Rejected'); });
+  }
+  $('#p_save').onclick = guard(async () => { await post('package', { active: $('#p_on').value === '1', name: $('#p_name').value, ratePerMin: $('#p_rate').value, extension: $('#p_ext').value }); done('Package saved'); });
+  $('#w_save').onclick = guard(async () => { await post('wallet', { amount: $('#w_amt').value, note: $('#w_note').value }); done('Balance updated'); });
+  $('#open_as').onclick = guard(() => openAs(id));
+  $('#cd').scrollIntoView({ behavior: 'smooth' });
+}
+async function openAs(id) {
+  const r = await api(`/admin/clients/${id}/impersonate`, { method: 'POST' });
+  localStorage.setItem('vd_admin', JSON.stringify({ token, me }));
+  token = r.token; me = { name: r.name, role: 'admin' }; localStorage.setItem('vd_token', token); localStorage.setItem('vd_user', JSON.stringify(me));
+  location.hash = 'overview'; boot();
+}
+function backToAdmin() {
+  const a = JSON.parse(localStorage.getItem('vd_admin')); localStorage.removeItem('vd_admin');
+  token = a.token; me = a.me; localStorage.setItem('vd_token', token); localStorage.setItem('vd_user', JSON.stringify(me));
+  location.hash = 'clients'; boot();
+}
 
 function callTable(calls, full) {
   return `<table><tr><th>When</th><th>Direction</th><th>Number</th><th>Status</th><th>Length</th><th>Handled by</th>${full ? '<th>Recording</th><th>Details</th>' : ''}</tr>` +

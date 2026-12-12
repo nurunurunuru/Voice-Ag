@@ -35,3 +35,8 @@ code,pre{font-family:ui-monospace,monospace;font-size:12.5px}pre{background:var(
 .toast{position:fixed;right:20px;bottom:20px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:9}
 details summary{cursor:pointer;color:var(--cobalt)}.tr p{margin:4px 0}.tr b{color:var(--mute)}
 @media(max-width:760px){.app{grid-template-columns:1fr}nav{position:static;height:auto;flex-direction:row;flex-wrap:wrap}nav b{width:100%}main{padding:16px}}
+
+.login{overflow:auto;padding:20px 0}.grid1{display:grid;gap:10px}
+.banner{background:#FFE7B0;color:#5B3B00;border:1px solid #E6B84D;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-weight:500}.banner.imp{background:#D9E0FF;color:#1B2FA8;border-color:#9FB0FF}
+.pill.verified{background:#CDEFE0;color:#0B5F3F}.pill.pending{background:#FFE7B0;color:#6B4700}.pill.rejected,.pill.off{background:#F6D3D3;color:#8E2424}.pill.on,.pill.approved{background:#CDEFE0;color:#0B5F3F}
+.kyc{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}

@@ -42,6 +42,9 @@ class GeminiSession extends EventEmitter {
     if (this.ready && this.ws.readyState === 1)
       this.ws.send(JSON.stringify({ realtimeInput: { audio: { data: pcm16k.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } }));
   }
+  sendText(text) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } }));
+  }
   toolResponse(id, name, response) {
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ toolResponse: { functionResponses: [{ id, name, response }] } }));
   }

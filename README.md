@@ -10,6 +10,26 @@ Cloud AI call center. No hardware: browser softphone + cloud telephony.
 - **Call recorder**: dual-channel recording, playback, AI transcript + summary + sentiment
 - **Unlimited users**: multi-tenant, admin / supervisor / agent roles, department routing
 
+## Business flow (clients + platform admin)
+1. **Client signs up** with company, mobile, NID number, NID front/back and photo (stored in `DATA_DIR/kyc`, visible only to the platform admin).
+2. **Platform admin** (`ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env`) opens Clients, checks the documents, enters the number you bought and clicks *Verify and assign*. The package switches on.
+3. **Client portal** is small: Overview, Orders, Calls, Agent & devices, Recharge, Integrations, Test agent, Softphone. Clients cannot change their number, users or tunes; the admin does that via *Open as client*.
+4. **Recharge**: client pays by bKash/Nagad to your number (`PAY_INFO`), submits the transaction ID; admin approves under Recharges and the balance is credited. Calls are charged per started minute (`ratePerMin`). A call only works when status = verified, package = on and balance > 0.
+5. **Package on/off** per client from the admin panel.
+6. **Multi-device**: transfers ring all devices at once: browser softphones (desktop/laptop, same agent login) and the mobile numbers listed in Agent & devices.
+7. **Call drops** (default, until the final rule is confirmed): if the answered leg ends within `thresholdSec` (default 20 s) or nobody answers, all devices are rung again (`retries`, default 1); then the AI assistant (or voicemail) takes over. Configurable per client.
+
+## PBX / Asterisk mode (Bangladeshi number, no Twilio)
+Flow: customer calls your number on the PBX -> PBX rings extension 101 -> Asterisk (registered as 101) -> `src/asterisk.js` -> Gemini AI. Outbound: AI calls via the same extension, the PBX shows your number as caller ID.
+1. Ubuntu VPS with a public IP. Copy the project there.
+2. `cp asterisk/pbx.example.json asterisk/pbx.json` and fill in the PBX host/port, extension number + password and an ARI password.
+3. `sudo bash asterisk/install.sh` installs Asterisk, loads the config and prints the registration status (must say *Registered*). Open UDP 5060 and 10000-20000.
+4. `.env`: `TELEPHONY=asterisk`, `ARI_PASSWORD`, `ASTERISK_RECORDING_DIR`. Run `npm start`; you should see *Asterisk ARI connected*.
+5. Admin panel > Clients > open client > Verify: enter the client's number **and PBX extension (101)**.
+6. Ask the PBX support to route your number to extension 101 and to show that number as caller ID on outgoing calls from 101.
+Limits in this mode: AI answers directly (no press-a-key menu / caller-tune playback yet); transfers ring the department phone and device numbers (no browser softphone); every extension handles only as many calls as the PBX allows.
+Safety: use new extension passwords, never paste them in chat, keep `asterisk/pbx.json` and `.env` out of git.
+
 ## Run
 ```bash
 npm install

@@ -1,0 +1,10 @@
+{
+  "host": "alpha.pbx.com.bd",
+  "port": 8090,
+  "publicIp": "",
+  "localPort": 5060,
+  "ari": { "user": "voicedesk", "password": "make-a-long-random-password" },
+  "extensions": [
+    { "ext": "101", "password": "PASTE-NEW-PASSWORD-FROM-PBX" }
+  ]
+}

@@ -24,6 +24,13 @@ const Tenant = mongoose.model('Tenant', new Schema({
   maxAttempts: { type: Number, default: 3 },
   retryMinutes: { type: Number, default: 30 },
   hours: { start: { type: Number, default: 9 }, end: { type: Number, default: 21 } }, // Asia/Dhaka
+  status: { type: String, default: 'pending' }, // pending | verified | rejected
+  kyc: { contactName: String, phone: String, nid: String, nidFront: String, nidBack: String, photo: String, submittedAt: Date, verifiedAt: Date, rejectReason: String },
+  package: { active: { type: Boolean, default: false }, name: { type: String, default: 'Standard' }, ratePerMin: { type: Number, default: require('./config').defaultRate } },
+  balance: { type: Number, default: 0 }, // BDT
+  sip: { extension: String }, // PBX extension this client's number is routed to (Asterisk mode)
+  devices: [{ label: String, type: String, phone: String }], // extra devices (mobile numbers) that ring on transfer
+  callDrop: { thresholdSec: { type: Number, default: 20 }, retries: { type: Number, default: 1 }, fallback: { type: String, default: 'ai' } },
   webhookUrl: String,
   webhookSecret: String,
 }, T));
@@ -49,7 +56,7 @@ const Call = mongoose.model('Call', new Schema({
   recordingSid: String, recordingUrl: String, recordingDuration: Number,
   voicemail: Boolean,
   transcript: [{ role: String, text: String }],
-  summary: String, sentiment: String, outcome: String, transferredTo: String,
+  summary: String, sentiment: String, outcome: String, transferredTo: String, dropCount: { type: Number, default: 0 }, cost: Number, recordingFile: String,
 }, T));
 
 const Order = mongoose.model('Order', new Schema({
@@ -75,4 +82,14 @@ const ApiKey = mongoose.model('ApiKey', new Schema({
   tenantId: { type: Schema.Types.ObjectId, index: true }, name: String, hash: { type: String, index: true }, prefix: String, lastUsedAt: Date,
 }, T));
 
-module.exports = { Tenant, User, Call, Order, Tune, ApiKey };
+const Recharge = mongoose.model('Recharge', new Schema({
+  tenantId: { type: Schema.Types.ObjectId, index: true }, amount: Number, method: String, txnId: String,
+  status: { type: String, default: 'pending' }, // pending | approved | rejected
+  note: String,
+}, T));
+
+const WalletTx = mongoose.model('WalletTx', new Schema({
+  tenantId: { type: Schema.Types.ObjectId, index: true }, type: String, amount: Number, balanceAfter: Number, ref: String, note: String,
+}, T));
+
+module.exports = { Tenant, User, Call, Order, Tune, ApiKey, Recharge, WalletTx };
