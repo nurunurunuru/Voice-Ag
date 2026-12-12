@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="login" class="login hidden">
+  <form id="lf" class="lbox">
+    <h1>Voice Desk</h1>
+    <p class="muted">AI call center for your shop. Sign in or create a company.</p>
+    <input id="company" placeholder="Company name (new accounts only)">
+    <input id="email" type="email" placeholder="Email" required>
+    <input id="password" type="password" placeholder="Password" required>
+    <div class="row"><button type="submit" data-m="login">Sign in</button><button type="submit" data-m="register" class="ghost">Create company</button></div>
+    <p id="lerr" class="err"></p>
+  </form>
+</div>
+<div id="app" class="app hidden">
+  <nav id="nav"></nav>
+  <main><div id="toast" class="toast hidden"></div><div id="view"></div></main>
+</div>
+<script src="app.js"></script>
+</body></html>
